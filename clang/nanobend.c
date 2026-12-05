@@ -1852,7 +1852,10 @@ static Val hand_box(Val v) {
 
 // The next run's cells are numbered from 0, its code is made again, and no
 // page is hot.
+static u64  REACHED_BYTES;
+
 static void heap_back(void) {
+  REACHED_BYTES = 0;
   BUMP      = HEAP_RUN;
   for (u32 i = 0; i <= HOT; i++) {
     FLAGS[i < HOT ? RING[i] : 0] = 0;
@@ -4211,7 +4214,8 @@ static int file_reach(u32 n) {
     *(FILES[mid].book > n ? &hi : &lo) = mid;
   }
   File* f    = &FILES[lo];
-  u64   work = REACH_WORK + REACH_BYTE * strlen(f->text);
+  u64   len  = strlen(f->text);
+  u64   work = REACH_WORK + (REACH_BYTE + (REACHED_BYTES >> 8)) * len;
   u32   book = BOOK_LEN;
   u32   top  = TYPES_LEN;
   if (f->made == MADE) {
@@ -4222,7 +4226,8 @@ static int file_reach(u32 n) {
     snprintf(WHY, sizeof WHY, "out of work");
     return 0;
   }
-  FUEL     -= work;
+  FUEL          -= work;
+  REACHED_BYTES += len;
   f->made   = MADE;
   BOOK_LEN  = f->book;
   TYPES_LEN = f->types;
