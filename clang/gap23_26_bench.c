@@ -63,7 +63,7 @@ int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   book_init();
 
-  // --- Test 1: Gap 26 — High-expansion 226 x 15.1KB file load ---
+  // --- Test 1: Gap 26: High-expansion 226 x 15.1KB file load ---
   printf("=== Gap 26: High-expansion JIT code ratio & 226 x 15.1KB load ===\n");
   u32    n_files = 226;
   u32    first_entries[256];
@@ -77,21 +77,6 @@ int main(void) {
       return 1;
     }
   }
-  size_t bcap = n_files * 32 + 512;
-  char*  body = malloc(bcap);
-  size_t blen = (size_t)snprintf(body, bcap, "main:U64→U64=λ+x.");
-  for (u32 i = 0; i < n_files; i++) {
-    blen += (size_t)snprintf(body + blen, bcap - blen,
-      "(λ-_.%s)(@%u(x))", i + 1 == n_files ? "x" : "", first_entries[i]);
-    break;
-  }
-  // Simpler: chain via helper taking first_entries' types (U64 -> S):
-  // call each @first_entries[i](x) inside a tuple/sink.
-  blen = (size_t)snprintf(body, bcap, "sink:U64&U64→U64=λ!λ-a.λb.b;\n");
-  // Actually each file has its own S, so add a U64->U64 wrapper per file?
-  // Better: call @first_entries[i](x) by matching it with λ-s.
-  free(body);
-
   // Measure per-file expansion directly via def_code() across all 226 files.
   heap_back();
   FUEL = (u64)1 << 28;
@@ -116,7 +101,7 @@ int main(void) {
   printf("  load_time=%.3f s  load_work=%llu / %llu\n\n",
          dt, (unsigned long long)work_used, (unsigned long long)((u64)1 << 28));
 
-  // --- Test 2: Gap 23 — Far-apart call chain (I-cache thrash at 2^28 work) ---
+  // --- Test 2: Gap 23: Far-apart call chain (I-cache thrash at 2^28 work) ---
   printf("=== Gap 23: Far-apart call chain (I-cache thrash at 2^28 work) ===\n");
   // Test 2a (small, honest: 4 hops) vs Test 2b (far-call thrash: 220 hops)
   u32 chain_lens[2] = {4, 220};
