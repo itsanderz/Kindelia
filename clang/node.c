@@ -648,8 +648,10 @@ static void node_hold(Node* n, const u8* data, u64 size, Hash hash) {
 }
 
 // Gives a block's bytes to the chain, as wanted if it is the next of a
-// walk. Of a block that is not taken now, *head is its head.
+// walk. Of a block that is not taken now, *head is its head. The job is
+// locked meanwhile: no miner works beside a block that is being applied.
 static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
+  pthread_mutex_lock(&n->job.lock);
   u32 took = chain_add(&n->chain, data, size, 0);
   if (took != TOOK && took != VOID) {
     block_head(data, size, head);
@@ -657,6 +659,7 @@ static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
   if (took == WAIT && node_wants(n, head_hash(head))) {
     took = chain_add(&n->chain, data, size, 1);
   }
+  pthread_mutex_unlock(&n->job.lock);
   return took;
 }
 
@@ -969,11 +972,11 @@ static void node_hear(Node* n, u8 kind, Addr from, Reader r) {
 }
 
 // What a node does every second: says its best block, says hello to the
-// peers given by hand that it does not know or hear, and, while fewer than
-// SEEK peers speak, asks one of them for a name, each in its turn: so a
-// peer lost is replaced. It tries the blocks held, and builds the block
-// again if a Tx joined the pool since, or else gives the miners the new
-// time.
+// peers that it does not know or hear (so a link that fell silent comes
+// back), and, while fewer than SEEK peers speak, asks one of them for a
+// name, each in its turn: so a peer lost is replaced. It tries the blocks
+// held, and builds the block again if a Tx joined the pool since, or else
+// gives the miners the new time.
 static void node_tick(Node* n) {
   Chain* c = &n->chain;
   if (c->best != NOWHERE) {
@@ -983,7 +986,7 @@ static void node_tick(Node* n) {
   for (u32 i = 0; i < n->net.size; i++) {
     Peer* p = &n->net.peers[i];
     live += peer_speaks(p);
-    if (p->fixed && (!p->known || time_ms() - p->seen > QUIET / 3)) {
+    if (!p->known || time_ms() - p->seen > QUIET / 3) {
       node_hello(n, p->addr, p->token, 1);
     }
   }
@@ -1056,9 +1059,7 @@ static void node_mined(Node* n) {
   if (!done) {
     return;
   }
-  for (u32 i = 0; i < 8; i++) {
-    n->block.data[40 + i] = (u8)(nonc >> 8 * i);
-  }
+  memcpy(n->block.data + 40, &nonc, 8);
   Bytes block = {0};
   bytes_push(&block, n->block.data, n->block.size);
   node_block(n, block.data, block.size, NULL);
