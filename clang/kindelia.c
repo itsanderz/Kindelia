@@ -29,10 +29,12 @@
 // Linux's C library declares strcasestr only when asked.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sys/file.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -453,11 +455,35 @@ static u64 wallet_size(Args* a, const char* body) {
 // node again, never signed anew, and the new Tx takes the secret after
 // the last kept one's: the key is looked for from that one down, then up.
 // A last line that does not end is none: the next takes its place.
+static void fsync_parent_dir(const char* path) {
+  char        dir[1100];
+  const char* slash = strrchr(path, '/');
+  if (slash) {
+    size_t len = (size_t)(slash - path);
+    if (len == 0) {
+      strcpy(dir, "/");
+    } else if (len < sizeof dir) {
+      memcpy(dir, path, len);
+      dir[len] = 0;
+    } else {
+      return;
+    }
+  } else {
+    strcpy(dir, ".");
+  }
+  int dfd = open(dir, O_RDONLY);
+  if (dfd >= 0) {
+    (void)fsync(dfd);
+    close(dfd);
+  }
+}
+
 static int wallet_send(Args* a, const char* body) {
   Hash  wallet = wallet_read(opt_text("--wallet"));
   Hash  addr   = sign_key(wallet_nth(wallet, 0));
   Hash  key;
   char  path[1100];
+  char  lock_path[1120];
   snprintf(path, sizeof path, "/entry/%s", hash_text(addr));
   char* entry = wallet_ask(path, NULL);
   if (strcmp(wallet_field(entry, "kind", 0), "account")) {
@@ -466,7 +492,31 @@ static int wallet_send(Args* a, const char* body) {
   hash_read(wallet_field(entry, "key", 0), &key);
   snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
            LEVEL);
-  Bytes old  = bytes_load(path);
+  snprintf(lock_path, sizeof lock_path, "%s.lock", path);
+  int lock_fd = open(lock_path, O_CREAT | O_RDWR, 0600);
+  if (lock_fd < 0) {
+    die("cannot open %s: nothing was sent", lock_path);
+  }
+  while (flock(lock_fd, LOCK_EX) < 0) {
+    if (errno != EINTR) {
+      close(lock_fd);
+      die("cannot lock %s: nothing was sent", lock_path);
+    }
+  }
+  struct stat st;
+  int         existed = 0;
+  Bytes       old     = {0};
+  if (stat(path, &st) == 0) {
+    existed = 1;
+    old     = bytes_load(path);
+    if (!old.data) {
+      close(lock_fd);
+      die("cannot read %s: refusing to sign", path);
+    }
+  } else if (errno != ENOENT) {
+    close(lock_fd);
+    die("cannot stat %s: refusing to sign", path);
+  }
   while (old.size && old.data[old.size - 1] != '\n') {
     old.data[--old.size] = 0;
   }
@@ -474,12 +524,14 @@ static int wallet_send(Args* a, const char* body) {
   while (last && (last == old.size || old.data[last - 1] != '\n')) {
     last--;
   }
-  u64   nth  = old.size ? strtoull((char*)old.data + last, NULL, 10) + 1 : 0;
-  u64   seen = nth;
+  u64   nth   = old.size ? strtoull((char*)old.data + last, NULL, 10) + 1 : 0;
+  u64   seen  = nth;
+  u64   steps = 0;
   while (!hash_same(sign_key(wallet_nth(wallet, seen)), key)) {
     seen = seen > nth ? seen + 1 : seen ? seen - 1 : nth + 1;
-    if (seen >> 20) {
-      die("the account's key is none of this wallet's first million");
+    if (++steps >> 20) {
+      close(lock_fd);
+      die("the account's key is not within a million of the wallet journal");
     }
   }
   nth = seen > nth ? seen : nth;
@@ -500,11 +552,35 @@ static int wallet_send(Args* a, const char* body) {
   tx_push(&bytes, &tx);
   char* hex = malloc(2 * bytes.size + 1);
   hex_show(bytes.data, bytes.size, hex);
-  FILE* f = old.data && truncate(path, old.size) ? NULL : fopen(path, "a");
-  if (!f || fprintf(f, "%llu %s\n", nth, hex) < 0 || fclose(f)) {
+  int fd = open(path, O_CREAT | O_WRONLY | O_APPEND, 0600);
+  if (fd < 0 || (existed && ftruncate(fd, (off_t)old.size) != 0)) {
+    if (fd >= 0) close(fd);
+    close(lock_fd);
     die("cannot write %s: nothing was sent", path);
   }
+  size_t rec_cap = 32 + strlen(hex) + 2;
+  char*  rec     = malloc(rec_cap);
+  int    rec_len = rec ? snprintf(rec, rec_cap, "%llu %s\n", nth, hex) : -1;
+  size_t written = 0;
+  while (rec_len > 0 && written < (size_t)rec_len) {
+    ssize_t n = write(fd, rec + written, (size_t)rec_len - written);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      rec_len = -1;
+      break;
+    }
+    written += (size_t)n;
+  }
+  free(rec);
+  if (rec_len < 0 || fsync(fd) != 0 || close(fd) != 0) {
+    close(lock_fd);
+    die("cannot sync %s: nothing was sent", path);
+  }
+  if (!existed) {
+    fsync_parent_dir(path);
+  }
   char* said = wallet_ask("/tx", hex);
+  close(lock_fd);
   u32   ok   = *wallet_field(said, "ok", 0) == '1';
   char* why  = wallet_field(said, "why", 0);
   if (!ok) {

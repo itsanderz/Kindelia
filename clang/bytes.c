@@ -105,11 +105,29 @@ static Bytes bytes_load(const char* path) {
   if (!f) {
     return b;
   }
-  fseek(f, 0, SEEK_END);
-  b.room = (u64)ftell(f) + 1;
+  if (fseek(f, 0, SEEK_END) != 0) {
+    fclose(f);
+    return b;
+  }
+  long pos = ftell(f);
+  if (pos < 0) {
+    fclose(f);
+    return b;
+  }
+  b.room = (u64)pos + 1;
   b.data = malloc(b.room);
+  if (!b.data) {
+    fclose(f);
+    b.room = 0;
+    return b;
+  }
   rewind(f);
   b.size = fread(b.data, 1, b.room - 1, f);
+  if (b.size != b.room - 1 || ferror(f)) {
+    free(b.data);
+    fclose(f);
+    return (Bytes){0};
+  }
   b.data[b.size] = 0;
   fclose(f);
   return b;

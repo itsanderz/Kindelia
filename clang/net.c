@@ -84,6 +84,8 @@ typedef struct {
   u64   token;
   u32   sought;
   Bytes waits;
+  u64   tx_sec;
+  u32   tx_count;
   u64   asked;
   Part  parts[8];
   Hash* line;

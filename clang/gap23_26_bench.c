@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define NB_GAP23_QUAD_PRICE 1
 #include "nanobend.c"
 
 static double now_sec(void) {

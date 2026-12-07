@@ -1852,10 +1852,14 @@ static Val hand_box(Val v) {
 
 // The next run's cells are numbered from 0, its code is made again, and no
 // page is hot.
+#ifdef NB_GAP23_QUAD_PRICE
 static u64  REACHED_BYTES;
+#endif
 
 static void heap_back(void) {
+#ifdef NB_GAP23_QUAD_PRICE
   REACHED_BYTES = 0;
+#endif
   BUMP      = HEAP_RUN;
   for (u32 i = 0; i <= HOT; i++) {
     FLAGS[i < HOT ? RING[i] : 0] = 0;
@@ -4215,7 +4219,11 @@ static int file_reach(u32 n) {
   }
   File* f    = &FILES[lo];
   u64   len  = strlen(f->text);
+#ifdef NB_GAP23_QUAD_PRICE
   u64   work = REACH_WORK + (REACH_BYTE + (REACHED_BYTES >> 8)) * len;
+#else
+  u64   work = REACH_WORK + REACH_BYTE * len;
+#endif
   u32   book = BOOK_LEN;
   u32   top  = TYPES_LEN;
   if (f->made == MADE) {
@@ -4226,8 +4234,10 @@ static int file_reach(u32 n) {
     snprintf(WHY, sizeof WHY, "out of work");
     return 0;
   }
-  FUEL          -= work;
+  FUEL     -= work;
+#ifdef NB_GAP23_QUAD_PRICE
   REACHED_BYTES += len;
+#endif
   f->made   = MADE;
   BOOK_LEN  = f->book;
   TYPES_LEN = f->types;

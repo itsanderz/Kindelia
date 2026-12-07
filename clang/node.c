@@ -587,18 +587,30 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
 // Takes the first Tx that waits at each peer: so between two readings of
 // the socket a node opens one signature a peer, whatever the peers say, and
 // loses no Tx for it. Returns whether a Tx still waits.
+// Cap per-peer inbound Tx verification rate so one peer cannot stall the
+// single-threaded select() loop with 500 WOTS verifications/s (SPEC.md Gap 19).
+#define NODE_PEER_TX_PER_SEC 64
+
 static u32 node_turn(Node* n) {
   u32 left = 0;
+  u64 sec  = time_now();
   for (u32 i = 0; i < n->net.size; i++) {
     Peer*  p = &n->net.peers[i];
     Bytes* b = &p->waits;
     if (b->size) {
+      if (p->tx_sec != sec) {
+        p->tx_sec   = sec;
+        p->tx_count = 0;
+      }
       Reader r    = {b->data, b->size, 0};
       u64    size = reader_u64(&r);
-      node_tx(n, r.data, size, &p->addr);
+      if (p->tx_count < NODE_PEER_TX_PER_SEC) {
+        p->tx_count++;
+        node_tx(n, r.data, size, &p->addr);
+      }
       memmove(b->data, r.data + size, r.size - size);
       b->size = r.size - size;
-      left   |= b->size > 0;
+      left   |= b->size > 0 && p->tx_count < NODE_PEER_TX_PER_SEC;
     }
   }
   return left;
